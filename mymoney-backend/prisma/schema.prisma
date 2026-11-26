@@ -1,0 +1,242 @@
+// MYMONEY - Prisma schema (PostgreSQL 16)
+// Seluruh nominal uang memakai Decimal(15, 2).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum WalletType {
+  CASH
+  BANK
+  EWALLET
+  INVESTMENT
+
+  @@map("wallet_type")
+}
+
+enum TransactionType {
+  INCOME
+  EXPENSE
+  TRANSFER
+
+  @@map("transaction_type")
+}
+
+enum DebtType {
+  DEBT
+  RECEIVABLE
+
+  @@map("debt_type")
+}
+
+enum DebtStatus {
+  OPEN
+  PARTIAL
+  PAID
+
+  @@map("debt_status")
+}
+
+enum BillingCycle {
+  WEEKLY
+  MONTHLY
+  YEARLY
+
+  @@map("billing_cycle")
+}
+
+model User {
+  id               String   @id @default(uuid()) @db.Uuid
+  fullName         String   @map("full_name") @db.VarChar(120)
+  email            String   @unique @db.VarChar(150)
+  passwordHash     String   @map("password_hash")
+  paydayDate       Int      @default(1) @map("payday_date") @db.SmallInt
+  currencyCode     String   @default("IDR") @map("currency_code") @db.VarChar(3)
+  subscriptionTier String   @default("FREE") @map("subscription_tier") @db.VarChar(20)
+  fcmToken         String?  @map("fcm_token")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  wallets        Wallet[]
+  categories     Category[]
+  transactions   Transaction[]
+  budgets        Budget[]
+  debts          DebtReceivable[]
+  savingGoals    SavingGoal[]
+  recurringBills RecurringBill[]
+  aiInsights     AiInsight[]
+
+  @@map("users")
+}
+
+model Wallet {
+  id                    String     @id @default(uuid()) @db.Uuid
+  userId                String     @map("user_id") @db.Uuid
+  name                  String     @db.VarChar(80)
+  type                  WalletType @default(BANK)
+  balance               Decimal    @default(0) @db.Decimal(15, 2)
+  icon                  String?    @db.VarChar(50)
+  colorHex              String?    @default("#1E293B") @map("color_hex") @db.VarChar(7)
+  isIncludedInNetWorth  Boolean    @default(true) @map("is_included_in_net_worth")
+  createdAt             DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user                 User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions         Transaction[]   @relation("TransactionWallet")
+  incomingTransfers    Transaction[]   @relation("TransactionTargetWallet")
+  debtPayments         DebtPayment[]
+  recurringBills       RecurringBill[]
+
+  @@map("wallets")
+}
+
+model Category {
+  id        String          @id @default(uuid()) @db.Uuid
+  userId    String?         @map("user_id") @db.Uuid
+  name      String          @db.VarChar(80)
+  type      TransactionType
+  icon      String          @db.VarChar(50)
+  colorHex  String          @default("#64748B") @map("color_hex") @db.VarChar(7)
+  createdAt DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user           User?           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions   Transaction[]
+  budgets        Budget[]
+  recurringBills RecurringBill[]
+
+  @@map("categories")
+}
+
+model Transaction {
+  id              String          @id @default(uuid()) @db.Uuid
+  userId          String          @map("user_id") @db.Uuid
+  walletId        String          @map("wallet_id") @db.Uuid
+  targetWalletId  String?         @map("target_wallet_id") @db.Uuid
+  categoryId      String?         @map("category_id") @db.Uuid
+  type            TransactionType
+  amount          Decimal         @db.Decimal(15, 2)
+  transactionDate DateTime        @default(now()) @map("transaction_date") @db.Timestamptz(6)
+  note            String?
+  attachmentUrl   String?         @map("attachment_url")
+  isAiGenerated   Boolean         @default(false) @map("is_ai_generated")
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wallet       Wallet    @relation("TransactionWallet", fields: [walletId], references: [id], onDelete: Restrict)
+  targetWallet Wallet?   @relation("TransactionTargetWallet", fields: [targetWalletId], references: [id], onDelete: Restrict)
+  category     Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  @@index([userId, transactionDate(sort: Desc)], map: "idx_transactions_user_date")
+  @@index([userId, categoryId], map: "idx_transactions_category")
+  @@map("transactions")
+}
+
+model Budget {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  categoryId  String   @map("category_id") @db.Uuid
+  amountLimit Decimal  @map("amount_limit") @db.Decimal(15, 2)
+  periodMonth Int      @map("period_month") @db.SmallInt
+  periodYear  Int      @map("period_year") @db.SmallInt
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, categoryId, periodMonth, periodYear])
+  @@index([userId, periodYear, periodMonth], map: "idx_budgets_user_period")
+  @@map("budgets")
+}
+
+model DebtReceivable {
+  id          String     @id @default(uuid()) @db.Uuid
+  userId      String     @map("user_id") @db.Uuid
+  personName  String     @map("person_name") @db.VarChar(120)
+  personPhone String?    @map("person_phone") @db.VarChar(25)
+  type        DebtType
+  totalAmount Decimal    @map("total_amount") @db.Decimal(15, 2)
+  paidAmount  Decimal    @default(0) @map("paid_amount") @db.Decimal(15, 2)
+  dueDate     DateTime?  @map("due_date") @db.Date
+  status      DebtStatus @default(OPEN)
+  note        String?
+  createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  payments DebtPayment[]
+
+  @@index([userId, status], map: "idx_debts_user_status")
+  @@map("debts_receivables")
+}
+
+model DebtPayment {
+  id          String   @id @default(uuid()) @db.Uuid
+  debtId      String   @map("debt_id") @db.Uuid
+  walletId    String   @map("wallet_id") @db.Uuid
+  amount      Decimal  @db.Decimal(15, 2)
+  paymentDate DateTime @default(now()) @map("payment_date") @db.Timestamptz(6)
+  note        String?
+
+  debt   DebtReceivable @relation(fields: [debtId], references: [id], onDelete: Cascade)
+  wallet Wallet         @relation(fields: [walletId], references: [id], onDelete: Restrict)
+
+  @@map("debt_payments")
+}
+
+model SavingGoal {
+  id            String    @id @default(uuid()) @db.Uuid
+  userId        String    @map("user_id") @db.Uuid
+  name          String    @db.VarChar(120)
+  targetAmount  Decimal   @map("target_amount") @db.Decimal(15, 2)
+  currentAmount Decimal   @default(0) @map("current_amount") @db.Decimal(15, 2)
+  deadline      DateTime? @db.Date
+  icon          String?   @db.VarChar(50)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("saving_goals")
+}
+
+model RecurringBill {
+  id               String       @id @default(uuid()) @db.Uuid
+  userId           String       @map("user_id") @db.Uuid
+  categoryId       String?      @map("category_id") @db.Uuid
+  walletId         String?      @map("wallet_id") @db.Uuid
+  name             String       @db.VarChar(120)
+  amount           Decimal      @db.Decimal(15, 2)
+  cycle            BillingCycle @default(MONTHLY)
+  nextDueDate      DateTime     @map("next_due_date") @db.Date
+  remindDaysBefore Int          @default(3) @map("remind_days_before") @db.SmallInt
+  isActive         Boolean      @default(true) @map("is_active")
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  wallet   Wallet?   @relation(fields: [walletId], references: [id], onDelete: SetNull)
+
+  @@map("recurring_bills")
+}
+
+model AiInsight {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+  periodLabel     String   @map("period_label") @db.VarChar(30)
+  healthScore     Int?     @map("health_score") @db.SmallInt
+  summaryText     String   @map("summary_text")
+  recommendations Json
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, periodLabel, createdAt(sort: Desc)], map: "idx_ai_insights_user_period")
+  @@map("ai_insights")
+}
